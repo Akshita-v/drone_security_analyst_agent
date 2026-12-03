@@ -647,9 +647,20 @@ function resetSessionDetail(message = 'Select a saved session to load its logs a
 }
 
 async function loadSessions() {
-  const res = await fetch('/api/sessions');
-  if (!res.ok) throw new Error('Unable to load saved session logs.');
-  const data = await res.json();
+  let data;
+  try {
+    const res = await fetch('/api/sessions');
+    data = await readJsonResponse(res, 'Loading saved sessions');
+  } catch (error) {
+    const buttons = document.getElementById('sessionButtons');
+    buttons.replaceChildren();
+    const notice = document.createElement('div');
+    notice.className = 'empty-state';
+    notice.textContent = `Unable to load saved sessions: ${error.message}`;
+    buttons.appendChild(notice);
+    resetSessionDetail('The server did not return session data. Check the service status and try Refresh Sessions.');
+    return;
+  }
   savedSessions = data.sessions || [];
   const buttons = document.getElementById('sessionButtons');
   buttons.replaceChildren();
@@ -686,9 +697,14 @@ async function loadSessionDetail(sid) {
   document.querySelectorAll('.session-button').forEach(button => {
     button.classList.toggle('active', button.querySelector('span')?.textContent === sid);
   });
-  const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}`);
-  if (!res.ok) return;
-  const d = await res.json();
+  let d;
+  try {
+    const res = await fetch(`/api/sessions/${encodeURIComponent(sid)}`);
+    d = await readJsonResponse(res, 'Loading session details');
+  } catch (error) {
+    document.getElementById('summaryText').textContent = `Unable to load session details: ${error.message}`;
+    return;
+  }
   const m = d.metrics || {};
 
   document.getElementById('summaryText').textContent = d.summary_text || 'No summary available.';
@@ -835,9 +851,10 @@ document.getElementById('searchForm').addEventListener('submit', async e => {
   status.textContent = 'Searching indexed detections...';
   results.innerHTML = '';
   try {
-    const response = await fetch(`/api/search?${params.toString()}`);
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || 'Search failed');
+    const data = await readJsonResponse(
+      await fetch(`/api/search?${params.toString()}`),
+      'Searching indexed detections'
+    );
     status.textContent =
       `Found ${data.matches.length} detection(s) and ${data.caption_matches.length} BLIP caption match(es)` +
       `${data.truncated ? ' (showing the first 500 detections)' : ''}.`;
@@ -979,13 +996,14 @@ document.getElementById('askForm').addEventListener('submit', async e => {
   box.appendChild(botDiv);
   botDiv.innerHTML = '<strong>DroneGuard:</strong> Checking the selected session records...';
   try {
-    const res = await fetch('/api/ask', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ session_id: currentSessionId, question: q }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || 'Question could not be answered');
+    const data = await readJsonResponse(
+      await fetch('/api/ask', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: currentSessionId, question: q }),
+      }),
+      'Answering question'
+    );
     const sections = data.response_sections || {};
     const responseEvidence = sections.evidence || data.evidence || [];
     const evidenceHtml = responseEvidence.length

@@ -1,11 +1,12 @@
 """Rules engine placeholder for DroneGuard."""
+from __future__ import annotations
+
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 import cv2
 import numpy as np
 
-from vision_tracker import Detection, Track
 
 VEHICLE_CLASSES = {"car", "motorcycle", "bus", "truck"}
 

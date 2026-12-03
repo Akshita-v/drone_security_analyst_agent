@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import base64
 import html
 import json
@@ -8,7 +10,6 @@ from typing import Any
 import cv2
 import numpy as np
 
-from vision_tracker import Detection
 
 
 def draw_annotated_frame(

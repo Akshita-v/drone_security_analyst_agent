@@ -10,7 +10,6 @@ from typing import Any
 import cv2
 
 from analyst import SecurityAnalyst
-from captioner import SceneCaptioner
 from config import AppConfig, get_config
 from ingestion import ingest_inputs
 from reporter import draw_annotated_frame, generate_session_reports
@@ -18,7 +17,6 @@ from rules_engine import RulesEngine
 from storage import DroneGuardStorage
 from telemetry_pipeline import load_and_validate_telemetry, match_telemetry_at_offset
 from video_pipeline import inspect_video_metadata, iter_sampled_frames
-from vision_tracker import VisionTracker
 
 
 def _format_timestamp(timestamp_sec: float) -> str:
@@ -343,6 +341,8 @@ def run_pipeline(
 
     try:
         detector_load_started = time.perf_counter()
+        from vision_tracker import VisionTracker
+
         tracker = VisionTracker(
             model_name=cfg.vision.yolo_model,
             imgsz=cfg.vision.imgsz,
