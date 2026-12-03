@@ -295,7 +295,8 @@ def home() -> str:
     .alert-item.INFO .badge { background: #0ea5e9; color: #fff; }
     .alert-item video { width: 100%; max-height: 360px; background: #020617; }
     .muted { color: #94a3b8; font-size: 0.85rem; }
-    .chat-box { max-height: 280px; overflow-y: auto; background: #0b1120; border: 1px solid #1f2937; border-radius: 8px; padding: 12px; margin-bottom: 10px; }
+    #chatSection { min-height: 90vh; }
+    .chat-box { min-height: 70vh; max-height: 85vh; overflow-y: auto; background: #0b1120; border: 1px solid #1f2937; border-radius: 8px; padding: 12px; margin-bottom: 10px; }
     .msg { margin-bottom: 10px; padding: 8px 10px; border-radius: 8px; white-space: pre-wrap; }
     .msg.user { background: #1e293b; }
     .msg.bot { background: #0f2942; border: 1px solid #0369a1; }
@@ -921,7 +922,10 @@ document.getElementById('runForm').addEventListener('submit', async e => {
         'No video inference was needed.';
       return;
     }
-    status.textContent = `Analysis ${queued.session_id} started. The app remains available while it processes the video...`;
+    const hostedProfileNote = queued.profile === 'render-safe'
+      ? ' Hosted profile: max 1 FPS, 640 px inference, captions off to protect service memory.'
+      : '';
+    status.textContent = `Analysis ${queued.session_id} started. The app remains available while it processes the video...${hostedProfileNote}`;
     let data = null;
     let consecutivePollFailures = 0;
     while (true) {
@@ -1235,9 +1239,13 @@ def api_run(
             )
 
         run_cfg = get_config()
+        hosted_render = bool(os.environ.get("RENDER") or os.environ.get("PORT"))
         if fps is not None:
             run_cfg.video.target_fps = fps
-        if fast:
+        # Render web instances often have much less memory than a local workstation.
+        # Avoid loading the large BLIP model alongside YOLO and cap inference cost.
+        use_fast_profile = fast or hosted_render
+        if use_fast_profile:
             run_cfg.video.target_fps = min(run_cfg.video.target_fps, 1.0)
             run_cfg.caption.enabled = False
             run_cfg.video.fast_mode = True
@@ -1289,6 +1297,7 @@ def api_run(
         "session_id": session_id,
         "status": "RUNNING",
         "status_url": f"/api/runs/{session_id}",
+        "profile": "render-safe" if hosted_render else ("fast" if fast else "standard"),
     }
 
 

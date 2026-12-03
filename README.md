@@ -346,9 +346,10 @@ python .\main.py --serve
 
 The web upload form selects **Faster run** by default. This caps sampling at
 1 FPS (or keeps a lower selected rate), disables BLIP captions, and caps YOLO
-inference at 640 px for that run. Standard mode keeps the configured 1280 px
-image size for denser, higher-resolution analysis. Turn it off when you
-need denser event coverage and BLIP captions. The CLI equivalent is:
+inference at 640 px for that run. Render-hosted runs always use these memory-safe
+limits even if the checkbox is off, so analysis does not load YOLO and BLIP at
+the same time. Local runs can use standard mode for denser, higher-resolution
+analysis and BLIP descriptions. The CLI equivalent is:
 
 ```powershell
 python .\main.py --fast
