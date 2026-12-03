@@ -37,6 +37,38 @@ class ServerStartupTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Port 8000 is already in use"):
                 server.serve()
 
+    def test_dashboard_api_responses_use_safe_json_reader(self) -> None:
+        html = server.home()
+        self.assertIn("async function readJsonResponse(response, operation)", html)
+        self.assertNotIn("await res.json()", html)
+        self.assertNotIn("await response.json()", html)
+        for operation in (
+            "Loading saved sessions",
+            "Loading session details",
+            "Searching indexed detections",
+            "Answering question",
+        ):
+            self.assertIn(operation, html)
+
+    def test_web_server_import_does_not_load_ml_frameworks(self) -> None:
+        import subprocess
+        import sys
+
+        code = (
+            "import sys, server; "
+            "assert not any(name in sys.modules for name in "
+            "('torch', 'transformers', 'ultralytics'))"
+        )
+        completed = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=server.Path(__file__).resolve().parents[1],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
