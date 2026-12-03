@@ -609,6 +609,20 @@ uploads, sessions, frames, evidence, and reports. The launcher writes:
 Back up the `outputs/` folder to preserve runs. Model weights may be cached
 separately by the installed libraries.
 
+### Deploy on Render
+
+For a Render Web Service, use `pip install -r requirements.txt` as the build
+command and `python server.py` as the start command. The server reads Render's
+`PORT` environment variable and binds to `0.0.0.0` when it is present. For
+local use, `python server.py` keeps using `127.0.0.1:8000`; if a healthy
+DroneGuard server is already listening there, it prints its URL and exits
+without trying to start a duplicate. Set `DRONEGUARD_PORT=8010` to choose a
+different local port.
+
+Render's local filesystem may be temporary. Configure persistent storage for
+`outputs/` if uploaded videos, SQLite history, reports, and evidence must
+survive service restarts or redeployments.
+
 ### Network exposure warning
 
 This prototype has no login, user roles, CSRF protections, or production upload

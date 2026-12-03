@@ -3,10 +3,13 @@ import os
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 import shutil
+import socket
 import sqlite3
 from contextlib import asynccontextmanager
 from threading import Lock
 from typing import Any, AsyncGenerator
+from urllib.error import URLError
+from urllib.request import urlopen
 from uuid import uuid4
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, status
@@ -1345,11 +1348,50 @@ def api_ask(payload: dict[str, Any]) -> dict[str, Any]:
         store.close()
 
 
-def serve(host: str = "127.0.0.1", port: int = 8000) -> None:
-    configured_port = int(os.environ.get("DRONEGUARD_PORT", str(port)))
+def _resolve_server_address(host: str, port: int) -> tuple[str, int, bool]:
+    render_port = os.environ.get("PORT")
+    port_override = os.environ.get("DRONEGUARD_PORT") or render_port
+    try:
+        configured_port = int(port_override or port)
+    except ValueError as exc:
+        raise ValueError("PORT and DRONEGUARD_PORT must be integers") from exc
     if not 1 <= configured_port <= 65535:
-        raise ValueError("DRONEGUARD_PORT must be between 1 and 65535")
-    uvicorn.run(app, host=host, port=configured_port)
+        raise ValueError("PORT and DRONEGUARD_PORT must be between 1 and 65535")
+
+    configured_host = os.environ.get("DRONEGUARD_HOST")
+    if configured_host is None:
+        configured_host = "0.0.0.0" if render_port else host
+    return configured_host, configured_port, render_port is None and not os.environ.get("DRONEGUARD_PORT")
+
+
+def _port_is_in_use(port: int) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def _healthy_droneguard_server(port: int) -> bool:
+    try:
+        with urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as response:
+            health = json.loads(response.read().decode("utf-8"))
+    except (OSError, URLError, ValueError):
+        return False
+    return isinstance(health, dict) and health.get("status") == "ok"
+
+
+def serve(host: str = "127.0.0.1", port: int = 8000) -> None:
+    configured_host, configured_port, local_defaults = _resolve_server_address(host, port)
+    if _port_is_in_use(configured_port):
+        if local_defaults and _healthy_droneguard_server(configured_port):
+            print(f"DroneGuard is already running at http://127.0.0.1:{configured_port}")
+            return
+        raise RuntimeError(
+            f"Port {configured_port} is already in use. Stop its owner or set "
+            "DRONEGUARD_PORT to another available local port."
+        )
+    uvicorn.run(app, host=configured_host, port=configured_port)
 
 
 if __name__ == "__main__":
