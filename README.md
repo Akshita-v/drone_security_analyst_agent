@@ -345,9 +345,9 @@ python .\main.py --serve
 ```
 
 The web upload form selects **Faster run** by default. This caps sampling at
-1 FPS (or keeps a lower selected rate) and disables BLIP captions for that run;
-YOLO still runs at the configured image size, so the speed-up comes from
-processing fewer frames and avoiding caption-model work. Turn it off when you
+1 FPS (or keeps a lower selected rate), disables BLIP captions, and caps YOLO
+inference at 640 px for that run. Standard mode keeps the configured 1280 px
+image size for denser, higher-resolution analysis. Turn it off when you
 need denser event coverage and BLIP captions. The CLI equivalent is:
 
 ```powershell
@@ -386,6 +386,13 @@ and telemetry filtering, indexed searches, and Q&A.
    with a clear message until the active run finishes; failed or interrupted
    runs are shown as failed rather than appearing to complete successfully.
 7. Select the new session from the saved-session list.
+
+If the exact same video and telemetry are uploaded again, the server can load
+an existing completed analysis instead of running object detection again. Reuse
+requires matching input contents, compatible rule/confidence settings, enough
+sampled frames for the requested rate, and existing report/video artifacts.
+The dashboard identifies a reused session; different inputs still require
+inference.
 
 ### Review a session
 

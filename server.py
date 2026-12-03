@@ -1,4 +1,6 @@
 import json
+import hashlib
+import math
 import os
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
@@ -79,6 +81,94 @@ def _run_analysis_job(
     )
     print_session_output(result)
     return result
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _reusable_session_settings(run_cfg: Any) -> dict[str, Any]:
+    return {
+        "confidence_thresholds": run_cfg.vision.class_conf_thresholds,
+        "configured_zones": {
+            "main_gate_zone": bool(run_cfg.rules.main_gate_zone),
+            "restricted_zone": bool(run_cfg.rules.restricted_zone),
+        },
+        "rule_thresholds": {
+            "loiter_min_sec": run_cfg.rules.loiter_min_sec,
+            "loiter_min_obs": run_cfg.rules.loiter_min_obs,
+            "stopped_vehicle_min_sec": run_cfg.rules.stopped_vehicle_min_sec,
+            "stopped_vehicle_max_disp_px": run_cfg.rules.stopped_vehicle_max_disp_px,
+            "multi_person_min_sec": run_cfg.rules.multi_person_min_sec,
+        },
+    }
+
+
+def _find_reusable_session(
+    video_path: Path,
+    telemetry_path: Path,
+    run_cfg: Any,
+) -> str | None:
+    video_size = video_path.stat().st_size
+    telemetry_size = telemetry_path.stat().st_size
+    video_hash = _sha256_file(video_path)
+    telemetry_hash = _sha256_file(telemetry_path)
+    required_settings = _reusable_session_settings(run_cfg)
+    store = _open_store()
+    try:
+        rows = store.conn.execute(
+            """
+            SELECT session_id, video_path, telemetry_path, metrics_json
+            FROM sessions
+            WHERE status = 'COMPLETED'
+            ORDER BY rowid DESC
+            LIMIT 100
+            """
+        ).fetchall()
+        for row in rows:
+            previous_video = Path(row["video_path"])
+            previous_telemetry = Path(row["telemetry_path"])
+            if not previous_video.is_file() or not previous_telemetry.is_file():
+                continue
+            if previous_video.stat().st_size != video_size or previous_telemetry.stat().st_size != telemetry_size:
+                continue
+            if _sha256_file(previous_video) != video_hash:
+                continue
+            if _sha256_file(previous_telemetry) != telemetry_hash:
+                continue
+
+            try:
+                metrics = json.loads(row["metrics_json"] or "{}")
+            except json.JSONDecodeError:
+                continue
+            if any(metrics.get(key) != value for key, value in required_settings.items()):
+                continue
+
+            video_metadata = metrics.get("video_metadata") or {}
+            duration_sec = video_metadata.get("duration_sec")
+            if not isinstance(duration_sec, (int, float)):
+                continue
+            required_frames = min(
+                int(run_cfg.video.max_frames),
+                max(1, math.ceil(float(duration_sec) * float(run_cfg.video.target_fps))),
+            )
+            if int(metrics.get("sampled_frames", 0)) < required_frames:
+                continue
+            if run_cfg.caption.enabled and int(metrics.get("blip_caption_calls", 0)) == 0:
+                continue
+
+            reports = metrics.get("reports") or {}
+            artifacts = [metrics.get("annotated_video"), *reports.values()]
+            if not artifacts or any(not path or not Path(path).is_file() for path in artifacts):
+                continue
+            return str(row["session_id"])
+        return None
+    finally:
+        store.close()
 
 
 def mark_interrupted_runs() -> None:
@@ -806,6 +896,14 @@ document.getElementById('runForm').addEventListener('submit', async e => {
     if (!queued.session_id || !queued.status_url) {
       throw new Error('The server accepted the request but did not return a session ID and status URL.');
     }
+    if (queued.reused) {
+      currentSessionId = queued.session_id;
+      await loadSessions();
+      status.textContent =
+        `Loaded existing analysis ${queued.session_id} for identical video and telemetry. ` +
+        'No video inference was needed.';
+      return;
+    }
     status.textContent = `Analysis ${queued.session_id} started. The app remains available while it processes the video...`;
     let data = null;
     let consecutivePollFailures = 0;
@@ -1125,6 +1223,7 @@ def api_run(
             run_cfg.video.target_fps = min(run_cfg.video.target_fps, 1.0)
             run_cfg.caption.enabled = False
             run_cfg.video.fast_mode = True
+            run_cfg.vision.imgsz = min(run_cfg.vision.imgsz, 640)
 
         upload_dir = outputs_root / "uploads"
         upload_dir.mkdir(parents=True, exist_ok=True)
@@ -1142,6 +1241,22 @@ def api_run(
             telemetry_path = upload_dir / f"{uuid4().hex}_{safe_telemetry_name}"
             with telemetry_path.open("wb") as output:
                 shutil.copyfileobj(telemetry.file, output)
+
+        if video_path is not None and telemetry_path is not None:
+            reusable_session_id = _find_reusable_session(
+                video_path,
+                telemetry_path,
+                run_cfg,
+            )
+            if reusable_session_id is not None:
+                video_path.unlink()
+                telemetry_path.unlink()
+                return {
+                    "session_id": reusable_session_id,
+                    "status": "COMPLETED",
+                    "status_url": f"/api/runs/{reusable_session_id}",
+                    "reused": True,
+                }
 
         session_id = create_session_id()
         _run_jobs[session_id] = _run_executor.submit(
