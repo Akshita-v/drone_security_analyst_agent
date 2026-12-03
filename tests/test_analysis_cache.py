@@ -1,4 +1,5 @@
 import json
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,6 +7,7 @@ from unittest.mock import patch
 
 import server
 from config import get_config
+from fastapi.testclient import TestClient
 from storage import DroneGuardStorage
 
 
@@ -106,6 +108,40 @@ class AnalysisCacheTests(unittest.TestCase):
                 result = server._find_reusable_session(video_path, telemetry_path, run_cfg)
 
             self.assertIsNone(result)
+
+    def test_api_returns_cached_session_flag_as_valid_json(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            db_path = temp_path / "test.db"
+
+            def open_test_store() -> DroneGuardStorage:
+                return DroneGuardStorage(db_path)
+
+            with (
+                patch.object(server, "_open_store", open_test_store),
+                patch.object(server, "outputs_root", temp_path),
+                patch.object(server, "_find_reusable_session", return_value="DG-cached"),
+                TestClient(server.app) as client,
+            ):
+                response = client.post(
+                    "/api/run",
+                    files={
+                        "video": ("video.mp4", io.BytesIO(b"video"), "video/mp4"),
+                        "telemetry": ("telemetry.csv", io.BytesIO(b"telemetry"), "text/csv"),
+                    },
+                    data={"fps": "1", "fast": "true"},
+                )
+
+            self.assertEqual(response.status_code, 202)
+            self.assertEqual(
+                response.json(),
+                {
+                    "session_id": "DG-cached",
+                    "status": "COMPLETED",
+                    "status_url": "/api/runs/DG-cached",
+                    "reused": True,
+                },
+            )
 
 
 if __name__ == "__main__":

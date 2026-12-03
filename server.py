@@ -1202,7 +1202,7 @@ def api_run(
     telemetry: UploadFile | None = File(default=None),
     fps: float | None = Form(default=None),
     fast: bool = Form(default=False),
-) -> dict[str, str]:
+) -> dict[str, Any]:
     if fps is not None and not 0.2 <= fps <= 10:
         raise HTTPException(status_code=400, detail="Sampling FPS must be between 0.2 and 10")
     with _run_jobs_lock:
