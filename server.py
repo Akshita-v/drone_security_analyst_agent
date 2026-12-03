@@ -425,6 +425,47 @@ function esc(val) {
     .replace(/"/g, '&quot;');
 }
 
+async function readJsonResponse(response, operation) {
+  let bodyText;
+  try {
+    bodyText = await response.text();
+  } catch (_) {
+    const error = new Error(
+      `${operation} response was interrupted before it could be read. The service may have restarted or the connection timed out.`
+    );
+    error.retryable = true;
+    throw error;
+  }
+  let payload = null;
+  if (bodyText.trim()) {
+    try {
+      payload = JSON.parse(bodyText);
+    } catch (_) {
+      payload = null;
+    }
+  }
+
+  const contentType = response.headers.get('content-type') || 'unknown content type';
+  const detail = payload?.detail || payload?.error || bodyText.trim().slice(0, 240);
+  if (!response.ok) {
+    const error = new Error(
+      `${operation} failed (HTTP ${response.status}): ${detail || contentType}`
+    );
+    error.retryable = response.status >= 500;
+    throw error;
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    const error = new Error(
+      bodyText.trim()
+        ? `${operation} returned non-JSON data (HTTP ${response.status}, ${contentType}): ${bodyText.trim().slice(0, 240)}`
+        : `${operation} returned an empty response (HTTP ${response.status}). The service may have restarted or the request may have timed out. If this was an upload, refresh the session list before retrying.`
+    );
+    error.retryable = true;
+    throw error;
+  }
+  return payload;
+}
+
 function renderActivityLog() {
   const filter = document.getElementById('activityFilter').value.trim().toLowerCase();
   const matches = currentActivityLines.filter(line => !filter || line.toLowerCase().includes(filter));
@@ -740,7 +781,7 @@ document.getElementById('runForm').addEventListener('submit', async e => {
   const btn = document.getElementById('runBtn');
   const status = document.getElementById('runStatus');
   btn.disabled = true;
-  status.textContent = 'Running vision, tracking, rules, and report generation...';
+  status.textContent = 'Uploading files and starting the analysis...';
 
   const fd = new FormData();
   const vFile = document.getElementById('videoFile').files[0];
@@ -753,16 +794,42 @@ document.getElementById('runForm').addEventListener('submit', async e => {
   fd.append('fast', String(fast));
 
   try {
-    const res = await fetch('/api/run', { method: 'POST', body: fd });
-    const queued = await res.json();
-    if (!res.ok) throw new Error(queued.detail || 'Run could not be started');
+    let res;
+    try {
+      res = await fetch('/api/run', { method: 'POST', body: fd });
+    } catch (_) {
+      throw new Error(
+        'Could not reach the server while uploading. Check the Render service logs and refresh the session list before retrying, in case the upload was accepted.'
+      );
+    }
+    const queued = await readJsonResponse(res, 'Starting analysis');
+    if (!queued.session_id || !queued.status_url) {
+      throw new Error('The server accepted the request but did not return a session ID and status URL.');
+    }
     status.textContent = `Analysis ${queued.session_id} started. The app remains available while it processes the video...`;
     let data = null;
+    let consecutivePollFailures = 0;
     while (true) {
-      await new Promise(resolve => setTimeout(resolve, 1500));
-      const progressResponse = await fetch(queued.status_url, { cache: 'no-store' });
-      const progress = await progressResponse.json();
-      if (!progressResponse.ok) throw new Error(progress.detail || 'Unable to read analysis status');
+      await new Promise(resolve => setTimeout(resolve, 2500));
+      let progress;
+      try {
+        const progressResponse = await fetch(queued.status_url, { cache: 'no-store' });
+        progress = await readJsonResponse(progressResponse, 'Checking analysis progress');
+        consecutivePollFailures = 0;
+      } catch (error) {
+        if (!error.retryable && !(error instanceof TypeError)) throw error;
+        consecutivePollFailures += 1;
+        if (consecutivePollFailures >= 20) {
+          throw new Error(
+            `Lost contact with the server while checking session ${queued.session_id}. ` +
+            'Refresh the session list before retrying, and check the Render logs for a restart or memory error.'
+          );
+        }
+        status.textContent =
+          `Temporarily unable to read progress for ${queued.session_id}; reconnecting ` +
+          `(${consecutivePollFailures}/20). The session may still be processing.`;
+        continue;
+      }
       if (progress.status === 'FAILED') {
         throw new Error(progress.error || progress.summary || 'Analysis failed. Check the session status for details.');
       }

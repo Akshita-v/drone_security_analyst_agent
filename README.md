@@ -623,6 +623,14 @@ Render's local filesystem may be temporary. Configure persistent storage for
 `outputs/` if uploaded videos, SQLite history, reports, and evidence must
 survive service restarts or redeployments.
 
+If the upload page reports an empty or non-JSON response, check the Render
+service's deploy/runtime logs for a restart, out-of-memory termination, or
+request-size rejection. The dashboard now reports the HTTP status/body and
+retries temporary failures while polling an accepted run. If the upload request
+itself loses its response, refresh the session list before uploading again—the
+server may have accepted the run even though the browser did not receive its
+session ID.
+
 ### Network exposure warning
 
 This prototype has no login, user roles, CSRF protections, or production upload
